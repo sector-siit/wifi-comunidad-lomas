@@ -25,8 +25,8 @@ model WifiComunidadRegistro {
   tiempo         Int      @default(60)
   createdAt      DateTime @default(now())
 
-  @@index([documento])
-  @@index([deviceMac])
-  @@index([sitioid])
+  @@index([documento], map: "WifiComunidadRegistro_documento_idx")
+  @@index([deviceMac], map: "WifiComunidadRegistro_deviceMac_idx")
+  @@index([sitioid], map: "WifiComunidadRegistro_sitioid_idx")
   @@map("WifiComunidad-Registro")
 }

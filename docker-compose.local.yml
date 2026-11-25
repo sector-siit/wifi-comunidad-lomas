@@ -1,0 +1,19 @@
+# MariaDB descartable para desarrollo (migrate dev / db push). Solo escucha en la máquina local.
+name: wifi-comunidad-local
+services:
+  mariadb:
+    image: mariadb:10.11
+    environment:
+      MARIADB_ROOT_PASSWORD: local-only
+      MARIADB_DATABASE: wifi_comunidad_local
+    ports:
+      - "127.0.0.1:33306:3306"
+    volumes:
+      - mariadb-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+volumes:
+  mariadb-data:
