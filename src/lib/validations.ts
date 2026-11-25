@@ -25,23 +25,23 @@ export const registerSchema = z.object({
   email: z
     .string()
     .email("Debe ingresar un email válido")
+    .max(191, "El correo es demasiado largo")
     .optional()
     .or(z.literal("")),
   terms: z.literal(true, {
     message: "Debe aceptar los términos y condiciones",
   }),
-  sitioid: z.string().min(1),
-  apMac: z.string().min(1),
-  deviceMac: z.string().min(1),
-  ssid: z.string().min(1),
-  redirectUrl: z.string().optional(),
-  unifiTimestamp: z.string().optional(),
 });
 
 export type RegisterFormData = z.infer<typeof registerSchema>;
 
-export type RegisterState = {
-  success: boolean;
-  message?: string;
-  errors?: Record<string, string[]>;
-};
+// El estado no lleva mensajes del controlador ni detalles internos: la interfaz
+// elige el texto según `status`.
+export type RegisterState =
+  | { status: "idle" }
+  | { status: "invalid"; errors: Partial<Record<keyof RegisterFormData, string[]>> }
+  | { status: "context" } // contexto de UniFi ausente o inválido: hay que reconectarse
+  | { status: "unavailable" } // la consulta de estado falló
+  | { status: "failed" } // no se pudo completar la autorización
+  | { status: "network" } // el navegador no pudo comunicarse con el portal
+  | { status: "success"; minutes: number };

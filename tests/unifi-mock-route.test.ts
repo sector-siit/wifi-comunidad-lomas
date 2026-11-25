@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/unifi-auth/route";
+import { authorizeDevice, checkUnifiStatus } from "@/lib/unifi";
+import { startServer, type FakeController } from "./http-server";
 
 const post = (body: string) =>
   POST(
@@ -66,5 +68,70 @@ describe("mock UniFi /api/unifi-auth", () => {
     expect(await status.json()).toEqual({ meta: { rc: "ok" }, data: [] });
 
     expect((await post(JSON.stringify({ auth: {} }))).status).toBe(400);
+  });
+});
+
+describe("escenarios del mock", () => {
+  let server: FakeController;
+
+  beforeAll(async () => {
+    // Sirve el route handler real por HTTP para ejercitarlo con el cliente del portal.
+    server = await startServer(async (_request, body, response) => {
+      const result = await post(body);
+      response.writeHead(result.status, Object.fromEntries(result.headers));
+      response.end(await result.text());
+    });
+  });
+
+  afterAll(() => server.close());
+
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("ENABLE_UNIFI_MOCK", "true");
+    vi.stubEnv("UNIFI_API_URL", server.url);
+    vi.stubEnv("UNIFI_TIMEOUT_MS", "150");
+    vi.stubEnv("UNIFI_MOCK_DELAY_MS", "400");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  const MAC = "d2:5e:22:c7:52:d3";
+
+  it.each([
+    [undefined, "ok", "ok"],
+    ["ok", "ok", "ok"],
+    ["rc_error", "rc", "rc"],
+    ["http_400", "http", "http"],
+    ["http_500", "http", "http"],
+    ["timeout", "timeout", "timeout"],
+    ["not_json", "invalid_json", "invalid_json"],
+    ["empty_data", "ok", "mac_mismatch"],
+    ["other_mac", "ok", "mac_mismatch"],
+    ["no-existe", "http", "http"],
+  ])("%s: estado=%s, autorización=%s", async (scenario, status, auth) => {
+    vi.stubEnv("UNIFI_MOCK_STATUS_SCENARIO", scenario);
+    vi.stubEnv("UNIFI_MOCK_AUTH_SCENARIO", scenario);
+    const outcome = (result: { ok: boolean; kind?: string }) =>
+      result.ok ? "ok" : result.kind;
+
+    expect(outcome(await checkUnifiStatus())).toBe(status);
+    expect(outcome(await authorizeDevice("ofvq74xp", MAC))).toBe(auth);
+  });
+
+  it("el escenario de autorización no afecta a la consulta de estado", async () => {
+    vi.stubEnv("UNIFI_MOCK_AUTH_SCENARIO", "rc_error");
+
+    expect((await checkUnifiStatus()).ok).toBe(true);
+    expect((await authorizeDevice("ofvq74xp", MAC)).ok).toBe(false);
+  });
+
+  it("other_mac devuelve siempre una MAC distinta de la pedida", async () => {
+    vi.stubEnv("UNIFI_MOCK_AUTH_SCENARIO", "other_mac");
+
+    expect((await authorizeDevice("demo", "00:11:22:33:44:55")).ok).toBe(false);
   });
 });

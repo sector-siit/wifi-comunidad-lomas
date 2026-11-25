@@ -11,16 +11,25 @@ Cuando un usuario se conecta a la red WiFi, el **controller UniFi** lo redirige 
 ```
 Usuario → [WiFi] → Controller UniFi → Redirect → /guest/s/{sitioid}?params
                                                          ↓
+                                      Validar contexto (sitio y MAC del cliente)
+                                        └── inválido → pantalla "Volvé a conectarte"
+                                                         ↓
+                                      Consultar estado de UniFi (sin caché)
+                                        └── falla → pantalla "Servicio no disponible"
+                                                         ↓
                                                Formulario de registro
                                                          ↓
                                                Server Action (register.ts)
-                                                        ├── Valida con Zod
-                                                        ├── Guarda en MariaDB (Prisma)
-                                                        └── POST a UniFi API (autorizar MAC)
+                                                        1. Valida contexto y datos (Zod)
+                                                        2. Consulta el estado de UniFi
+                                                        3. Guarda en MariaDB (si falla, no autoriza)
+                                                        4. Autoriza la MAC en UniFi
+                                                        5. Marca el registro como autorizado
                                                                  ↓
-                                                       /bienvenida
-                                               (confirmación, sin redirección)
+                                      Confirmación en la misma página (sin redirección)
 ```
+
+Si el paso 5 falla, el dispositivo ya está autorizado: se muestra la confirmación y se registra la inconsistencia en el log.
 
 ---
 
@@ -45,7 +54,22 @@ GET /guest/s/{sitioid}?ap={apMac}&id={deviceMac}&t={timestamp}&url={redirectUrl}
 
 Estos parámetros se inyectan como campos ocultos en el formulario y se envían junto con los datos del usuario en el Server Action.
 
-La `url` original solo se conserva en la base de datos (columna `redirectUrl`): el portal no redirige al usuario hacia ella ni la pasa a la pantalla de confirmación.
+La `url` original solo se conserva en la base de datos (columna `redirectUrl`): el portal no redirige al usuario hacia ella.
+
+### Validación del contexto
+
+Se valida al ingresar y otra vez en la server action.
+
+| Dato | Obligatorio | Regla |
+|------|-------------|-------|
+| `sitioid` | Sí | 1 a 64 caracteres: letras, números, `_` o `-` |
+| `id` | Sí | MAC (`aa:bb:cc:dd:ee:ff`, `AA-BB-CC-DD-EE-FF`, `aabb.ccdd.eeff` o `aabbccddeeff`); se normaliza a `aa:bb:cc:dd:ee:ff` |
+| `ap` | No | MAC normalizada; si no es válida se descarta |
+| `t` | No | Hasta 18 dígitos; si no cumple se descarta |
+| `url` | No | Se recorta a 191 caracteres; si falta, `/` |
+| `ssid` | No | Se recorta a 100 caracteres; si falta, `Comunidad WiFi` |
+
+Sin un sitio y una MAC válidos se pide reconectarse y no se llama a UniFi.
 
 ---
 
@@ -76,7 +100,11 @@ curl -X POST http://172.16.0.74:88 \
 |-------|------|-------------|
 | `auth.sitioid` | string | ID del sitio UniFi (del path param) |
 | `auth.macid` | string | MAC del dispositivo a autorizar (del query param `id`) |
-| `auth.tiempo` | string | Duración de la sesión en minutos (opcional, default: `UNIFI_AUTH_DURATION`) |
+| `auth.tiempo` | string | Duración de la sesión en minutos (`UNIFI_AUTH_DURATION`, default 60) |
+
+La autorización se considera exitosa solo si `meta.rc` es `ok` **y** `data` incluye la MAC solicitada (comparadas normalizadas). El `site_id` de la respuesta es un identificador distinto de `sitioid` y no se compara.
+
+Cada llamada tiene un timeout (`UNIFI_TIMEOUT_MS`, 5 s por defecto). Las respuestas se validan con Zod y el log distingue: `config`, `timeout`, `network`, `http`, `invalid_json`, `invalid_shape`, `rc` y `mac_mismatch`. El usuario nunca ve `meta.msg` ni detalles internos.
 
 #### Respuesta exitosa
 
@@ -183,6 +211,21 @@ curl -X POST http://localhost:3000/api/unifi-auth \
 { "meta": { "rc": "ok" }, "data": [] }
 ```
 
+### Escenarios
+
+Se eligen por separado con `UNIFI_MOCK_STATUS_SCENARIO` (consulta de estado) y `UNIFI_MOCK_AUTH_SCENARIO` (autorización). Como cualquier variable de entorno, requieren reiniciar el servidor.
+
+| Valor | Respuesta |
+|-------|-----------|
+| `ok` (default) | Éxito |
+| `rc_error` | HTTP 200 con `meta.rc = error` |
+| `http_400` | HTTP 400 con el cuerpo de error del controlador |
+| `http_500` | HTTP 500 sin JSON |
+| `timeout` | Demora `UNIFI_MOCK_DELAY_MS` (10000) antes de responder |
+| `not_json` | HTTP 200 con HTML |
+| `empty_data` | `rc = ok` con `data` vacío (solo afecta a la autorización) |
+| `other_mac` | `rc = ok` con otra MAC (solo afecta a la autorización) |
+
 ### Errores simulados
 
 Si se omite `sitioid` o `macid` en el payload `auth`, responde con error:
@@ -198,9 +241,11 @@ Si se omite `sitioid` o `macid` en el payload `auth`, responde con error:
 | Variable | Obligatorio | Default | Descripción |
 |----------|-------------|---------|-------------|
 | `DATABASE_URL` | Sí | - | Connection string de MariaDB/MySQL |
-| `UNIFI_API_URL` | Sí | `http://172.16.0.74:88` | URL del controller UniFi o mock local |
-| `UNIFI_AUTH_DURATION` | No | `60` | Duración de sesión WiFi en minutos |
+| `UNIFI_API_URL` | Sí | - | URL http(s) del controller UniFi o del mock local. Sin ella el portal muestra indisponibilidad |
+| `UNIFI_AUTH_DURATION` | No | `60` | Minutos de acceso (entero positivo). Un valor no válido deja el portal indisponible |
+| `UNIFI_TIMEOUT_MS` | No | `5000` | Timeout de cada llamada a UniFi, en milisegundos |
 | `ENABLE_UNIFI_MOCK` | No | - (deshabilitado) | Con `"true"` habilita el mock `/api/unifi-auth`. Solo desarrollo local |
+| `UNIFI_MOCK_STATUS_SCENARIO`, `UNIFI_MOCK_AUTH_SCENARIO`, `UNIFI_MOCK_DELAY_MS` | No | `ok`, `ok`, `10000` | Escenarios del mock |
 
 ### Archivos .env
 
@@ -210,6 +255,29 @@ Si se omite `sitioid` o `macid` en el payload `auth`, responde con error:
 | `.env.development` | Desarrollo local (con mock API, DB real) |
 
 Next.js carga automáticamente `.env`, `.env.development` y `.env.local` (en ese orden de precedencia).
+
+---
+
+## Publicación con Jenkins
+
+`Jenkinsfile.unified` usa `siitPipeline`, de [`sector-siit/jenkins-shared-lib`](https://github.com/sector-siit/jenkins-shared-lib) (registrada en Jenkins como `jenkins-shared-lib`). Construye la imagen y la publica en `desarrollosiit/portalcautivo` con un tag fijo (`qa-b<build>-<fecha>-<commit>`), el tag `qa` y una copia de la anterior en `qa-previous`. La librería no despliega.
+
+Por ahora solo publica QA. Para volver atrás, usar el parámetro `ROLLBACK_TAG` (por ejemplo `qa-previous`).
+
+La credencial `WIFI_ENV_QA` (tipo *Secret file*) contiene el `.env` del ambiente:
+
+```
+DATABASE_URL="mysql://USUARIO_APP:CLAVE_CODIFICADA@host:3306/base"
+UNIFI_API_URL="http://172.16.0.74:88"
+UNIFI_AUTH_DURATION="60"
+```
+
+- No incluir claves que empiecen con `DOCKER_`, `JENKINS_`, `BUILD_`, `JOB_` o `GIT_`: la librería las rechaza.
+- `ci/write-env.sh` genera `.env.production` antes del build y corta si falta una variable obligatoria o el formato de `DATABASE_URL` no sirve. La clave no se pasa por `--build-arg` ni se imprime, **pero queda dentro de la imagen**: quien pueda descargarla puede leerla.
+- Una variable definida por el servidor al arrancar el contenedor tiene prioridad sobre el archivo.
+- `ENABLE_UNIFI_MOCK="true"` solo se acepta en QA y deja el portal sin hablar con el UniFi real.
+- Las pruebas se ejecutan dentro del `docker build`: si fallan, no se publica.
+- La base no se migra desde el pipeline: ver `pnpm db:deploy`.
 
 ---
 
@@ -233,7 +301,7 @@ Se usa **Prisma ORM** sobre MariaDB. La tabla se llama `WifiComunidad-Registro`:
 | `ssid` | `VARCHAR(191)` | Nombre de la red |
 | `redirectUrl` | `VARCHAR(191) DEFAULT '/'` | URL de redirección |
 | `unifiTimestamp` | `BIGINT NULL` | Timestamp del redirect |
-| `authorized` | `TINYINT DEFAULT 0` | Si fue autorizado en UniFi |
+| `authorized` | `BOOLEAN DEFAULT false` | Si fue autorizado en UniFi |
 | `tiempo` | `INT DEFAULT 60` | Minutos de sesión asignados |
 | `createdAt` | `DATETIME(3)` | Fecha de registro |
 
@@ -241,11 +309,30 @@ Se usa **Prisma ORM** sobre MariaDB. La tabla se llama `WifiComunidad-Registro`:
 
 ### Schema Prisma
 
-El modelo se define en `prisma/schema.prisma`. La tabla se crea via migración:
+El modelo se define en `prisma/schema.prisma`. La tabla se crea y se actualiza con las migraciones de `prisma/migrations`.
+
+La app usa una base propia con dos usuarios, sin acceso a otras bases:
+
+| Usuario | Para qué | Permisos | Variable |
+|---------|----------|----------|----------|
+| de la app | La aplicación | `SELECT`, `INSERT`, `UPDATE` | `DATABASE_URL` |
+| de migraciones | Migraciones | Además `DELETE`, `CREATE`, `ALTER`, `INDEX`, `DROP`, `REFERENCES` | `MIGRATE_DATABASE_URL` |
+
+Las URL tienen el formato `mysql://usuario:clave@host:3306/base`, con los caracteres especiales de la clave codificados (`@` → `%40`).
+
+#### Cambiar el esquema
 
 ```bash
-pnpm exec prisma migrate deploy
+pnpm db:local:up                      # MariaDB local con Docker (puerto 33306)
+pnpm db:migrate --name mi_cambio      # crea y aplica la migración en local
+pnpm db:status                        # revisa qué falta en la base compartida
+pnpm db:deploy                        # aplica las migraciones pendientes
 ```
+
+- `db:migrate`, `db:push` y `db:studio` usan **siempre la base local** (`prisma.local.config.ts`).
+- En bases compartidas (desarrollo, HML, producción) usar **solo** `db:deploy`, que toma `MIGRATE_DATABASE_URL` del entorno o de `.env.migrate.local`.
+- No ejecutar `prisma migrate dev`, `migrate reset` ni `db push` contra una base compartida: pueden borrar datos.
+- Antes del primer `db:deploy` en un ambiente que ya tenga la tabla, hay que revisar su estructura y registrar con `prisma migrate resolve --applied` solo las migraciones que ya contiene.
 
 ---
 
@@ -253,9 +340,8 @@ pnpm exec prisma migrate deploy
 
 | Ruta | Tipo | Descripción |
 |------|------|-------------|
-| `/` | Static (redirect) | Redirige a `/guest/s/demo` |
-| `/guest/s/[sitioid]` | Server Component + Client Form | Formulario de registro |
-| `/bienvenida` | Server Component | Pantalla de éxito (sin redirección) |
+| `/` | Static | Sin contexto: pide reconectarse a la red |
+| `/guest/s/[sitioid]` | Server Component dinámico + Client Form | Estado de UniFi, formulario, términos en modal y confirmación |
 | `/terminos-y-condiciones` | Static | Términos y condiciones del servicio |
 | `/api/unifi-auth` | POST (mock) | Mock de la API de autorización UniFi (404 salvo `ENABLE_UNIFI_MOCK="true"`) |
 
@@ -269,10 +355,10 @@ Completa (simulando redirect de UniFi):
 http://localhost:3000/guest/s/ofvq74xp?ap=f4:e2:c6:23:5a:3c&id=d2:5e:22:c7:52:d3&t=1776968986&url=http%3A%2F%2Fconnectivitycheck.gstatic.com%2Fgenerate_204&ssid=Comunidad+WiFi
 ```
 
-Sin params (demo con valores vacíos):
+Sin `id` se muestra la pantalla de reconexión. Lo mínimo para ver el formulario:
 
 ```
-http://localhost:3000/guest/s/demo
+http://localhost:3000/guest/s/demo?id=d2:5e:22:c7:52:d3
 ```
 
 ---
@@ -286,7 +372,7 @@ Campos:
 - **Documento** (requerido)
 - **Celular** (requerido)
 - **Correo electrónico** (opcional)
-- **Acepto Términos y Condiciones** (checkbox, requerido)
+- **Acepto Términos y Condiciones** (checkbox, requerido; el texto se abre en un modal sin perder lo cargado)
 - **Conectarse** (botón de submit)
 
 ---
@@ -303,13 +389,13 @@ npm install -g pnpm@12.23.0
 # 1. Instalar dependencias
 pnpm install
 
-# 2. Configurar .env con tu connection string
-cp .env.example .env
+# 2. Configurar las variables
+cp .env.example .env.local
 # Editar DATABASE_URL, UNIFI_API_URL
 
-# 3. Crear la tabla en la DB
+# 3. Generar el cliente de Prisma
 pnpm exec prisma generate
-pnpm exec prisma migrate deploy
+# Para usar la base local: pnpm db:local:up && pnpm db:migrate
 
 # 4. Iniciar servidor de desarrollo
 pnpm run dev
@@ -337,10 +423,12 @@ pnpm run dev
 | `pnpm run start` | Servidor de producción |
 | `pnpm run lint` | ESLint |
 | `pnpm test` | Tests (Vitest) |
-| `pnpm run db:push` | Push del schema a DB (sin migración) |
-| `pnpm run db:migrate` | Crear migración Prisma |
+| `pnpm run db:local:up` / `db:local:down` | Levantar o detener la base local |
+| `pnpm run db:migrate` | Crear migración (base local) |
+| `pnpm run db:push` | Push del schema sin migración (base local) |
+| `pnpm run db:studio` | Abrir Prisma Studio (base local) |
+| `pnpm run db:status` / `db:deploy` | Ver o aplicar migraciones en la base compartida |
 | `pnpm run db:generate` | Regenerar Prisma Client |
-| `pnpm run db:studio` | Abrir Prisma Studio |
 
 ---
 
@@ -351,25 +439,39 @@ src/
 ├── app/
 │   ├── layout.tsx                    # Layout raíz
 │   ├── globals.css                   # Estilos globales + Tailwind
-│   ├── page.tsx                      # Redirige a /guest/s/demo
+│   ├── page.tsx                      # Pantalla de reconexión
+│   ├── not-found.tsx                 # Rutas desconocidas: reconexión
 │   ├── guest/s/[sitioid]/
-│   │   ├── page.tsx                  # Server component (params)
-│   │   └── register-form.tsx         # Client component (formulario)
-│   ├── bienvenida/page.tsx           # Pantalla de éxito
+│   │   ├── page.tsx                  # Valida contexto y consulta el estado
+│   │   ├── loading.tsx               # Estado de carga
+│   │   └── register-form.tsx         # Client component (formulario y resultado)
 │   ├── terminos-y-condiciones/page.tsx  # Términos y condiciones
 │   └── api/unifi-auth/route.ts       # Mock de API UniFi
 ├── actions/
-│   └── register.ts                   # Server Action: validar + guardar + autorizar
+│   └── register.ts                   # Server Action: validar, estado, guardar, autorizar
+├── components/
+│   ├── confirmation-screen.tsx       # Confirmación de acceso
+│   ├── status-screens.tsx            # Reconexión, indisponibilidad y carga
+│   ├── screen-layout.tsx             # Encabezado + contenido + pie
+│   ├── terms-content.tsx             # Texto de términos (página y modal)
+│   ├── terms-modal.tsx               # Modal de términos
+│   ├── header.tsx
+│   └── footer.tsx
 └── lib/
-    ├── safe-return-path.ts           # Validación del enlace "Atras" de T&C
+    ├── safe-return-path.ts           # Validación del sitio y del enlace "Atrás"
+    ├── portal-context.ts             # Validación y normalización del contexto
+    ├── messages.ts                   # Textos de avisos y pantallas de estado
+    ├── log.ts                        # Registro de operaciones sin datos personales
     ├── db.ts                         # Prisma Client singleton
-    ├── unifi.ts                      # Funciones authorizeDevice() y checkUnifiStatus()
-    └── validations.ts                # Schemas Zod + tipos
+    ├── unifi.ts                      # Cliente UniFi (solo servidor)
+    └── validations.ts                # Schema Zod del formulario + estado de la action
 prisma/
 ├── schema.prisma                     # Modelo de datos
 ├── migrations/
 │   ├── migration_lock.toml
-│   └── 20260610000001_add_wifi_registro/migration.sql
+│   ├── 20260610000001_add_wifi_registro/migration.sql
+│   ├── 20261125000000_add_tipo_documento/migration.sql
+│   └── 20261125000001_alinear_authorized/migration.sql
 └── create-table.sql                  # SQL directo (alternativa)
 ```
 

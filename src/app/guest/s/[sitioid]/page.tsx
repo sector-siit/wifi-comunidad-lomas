@@ -1,4 +1,11 @@
+import { connection } from "next/server";
+import { ReconnectScreen, UnavailableScreen } from "@/components/status-screens";
+import { logOperation } from "@/lib/log";
+import { parsePortalContext } from "@/lib/portal-context";
+import { checkUnifiStatus } from "@/lib/unifi";
 import { RegisterForm } from "./register-form";
+
+type Param = string | string[] | undefined;
 
 export default async function GuestPage({
   params,
@@ -6,24 +13,50 @@ export default async function GuestPage({
 }: {
   params: Promise<{ sitioid: string }>;
   searchParams: Promise<{
-    ap?: string;
-    id?: string;
-    t?: string;
-    url?: string;
-    ssid?: string;
+    ap?: Param;
+    id?: Param;
+    t?: Param;
+    url?: Param;
+    ssid?: Param;
   }>;
 }) {
-  const { sitioid } = await params;
-  const sp = await searchParams;
+  // El estado de UniFi se consulta en cada ingreso: la página nunca se prerenderiza.
+  await connection();
 
-  return (
-    <RegisterForm
-      sitioid={sitioid}
-      apMac={sp.ap ?? ""}
-      deviceMac={sp.id ?? ""}
-      unifiTimestamp={sp.t ?? ""}
-      redirectUrl={sp.url ?? "/"}
-      ssid={sp.ssid ?? "Comunidad WiFi"}
-    />
-  );
+  const { sitioid } = await params;
+  const query = await searchParams;
+
+  // Los parámetros repetidos llegan como array y se tratan como no válidos.
+  const parsed = parsePortalContext({
+    sitioid,
+    deviceMac: query.id,
+    apMac: query.ap,
+    unifiTimestamp: query.t,
+    redirectUrl: query.url,
+    ssid: query.ssid,
+  });
+
+  if (!parsed.ok) {
+    logOperation({
+      operacion: "contexto",
+      resultado: "error",
+      error: `${parsed.invalid} ausente o inválido`,
+    });
+    return <ReconnectScreen />;
+  }
+
+  const { context } = parsed;
+  const status = await checkUnifiStatus();
+
+  logOperation({
+    operacion: "estado",
+    resultado: status.ok ? "ok" : "error",
+    sitio: context.sitioid,
+    mac: context.deviceMac,
+    error: status.ok ? undefined : `${status.kind}: ${status.detail}`,
+  });
+
+  if (!status.ok) return <UnavailableScreen />;
+
+  return <RegisterForm {...context} />;
 }

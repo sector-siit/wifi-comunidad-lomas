@@ -56,7 +56,8 @@
   --color-page: var(--page);
   --font-sans: "Geometria", sans-serif;
 
-  --text-title: 2.5rem/2.8125rem;
+  --text-title: 2.5rem;
+  --text-title--line-height: 2.8125rem;
 
   --spacing-header-h: 6.5rem;
   --spacing-footer-h: 5.6875rem;

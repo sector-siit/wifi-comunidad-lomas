@@ -1,8 +1,10 @@
-<svg width="8" height="12" viewBox="0 0 8 12" fill="none" xmlns="http://www.w3.org/2000/svg">
-<mask id="mask0_6028_91" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="-8" y="-6" width="24" height="24">
-<rect x="-8" y="-6" width="24" height="24" fill="#D9D9D9"/>
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="chevron_left">
+<mask id="mask0_0_4" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+<rect id="Bounding box" width="24" height="24" fill="#D9D9D9"/>
 </mask>
-<g mask="url(#mask0_6028_91)">
-<path d="M6 12L0 6L6 0L7.4 1.4L2.8 6L7.4 10.6L6 12Z" fill="#236999"/>
+<g mask="url(#mask0_0_4)">
+<path id="chevron_left_2" d="M14 18L8 12L14 6L15.4 7.4L10.8 12L15.4 16.6L14 18Z" fill="#236999"/>
+</g>
 </g>
 </svg>

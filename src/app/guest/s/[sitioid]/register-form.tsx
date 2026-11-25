@@ -1,11 +1,17 @@
 "use client";
 
-import { useActionState, useEffect, useState, useRef } from "react";
+import { startTransition, useActionState, useEffect, useState, useRef } from "react";
 import { registerUser } from "@/actions/register";
 import type { RegisterState } from "@/lib/validations";
 import Image from "next/image";
+import { ConfirmationScreen } from "@/components/confirmation-screen";
 import { Footer } from "@/components/footer";
+import { TermsModal } from "@/components/terms-modal";
+import { MESSAGES } from "@/lib/messages";
+import type { PortalContext } from "@/lib/portal-context";
 import logoForm from "@/../public/images/logo-form.png";
+import iconInfo from "@/../public/images/icon-info.svg";
+import iconChevron from "@/../public/images/icon-chevron-right.svg";
 
 const DOCUMENT_MAX_LENGTH = 8;
 
@@ -18,6 +24,26 @@ const sanitizeCelularInput = (value: string) =>
 const sanitizeTextoInput = (value: string) =>
   value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚüÜñÑ\s]/g, "");
 
+const BANNER_MESSAGES: Partial<Record<RegisterState["status"], string>> = {
+  context: `${MESSAGES.reconnect.title}. ${MESSAGES.reconnect.message}`,
+  unavailable: `${MESSAGES.unavailable.title}. ${MESSAGES.unavailable.message}`,
+  failed: MESSAGES.failed,
+  network: MESSAGES.network,
+};
+
+// Si la llamada falla (p. ej. se cae el Wi-Fi) no se deja que el error desmonte
+// el formulario: se perdería lo escrito.
+async function submitRegistration(
+  previous: RegisterState,
+  formData: FormData
+): Promise<RegisterState> {
+  try {
+    return await registerUser(previous, formData);
+  } catch {
+    return { status: "network" };
+  }
+}
+
 export function RegisterForm({
   sitioid,
   apMac,
@@ -25,38 +51,44 @@ export function RegisterForm({
   unifiTimestamp,
   redirectUrl,
   ssid,
-}: {
-  sitioid: string;
-  apMac: string;
-  deviceMac: string;
-  unifiTimestamp: string;
-  redirectUrl: string;
-  ssid: string;
-}) {
-  const initialState: RegisterState = { success: false };
-  const [state, formAction, pending] = useActionState(registerUser, initialState);
+}: PortalContext) {
+  const [state, formAction, pending] = useActionState(submitRegistration, {
+    status: "idle",
+  });
   const [nombre, setNombre] = useState("");
   const [apellido, setApellido] = useState("");
   const [celular, setCelular] = useState("");
+  const sendingRef = useRef(false);
+  const bannerRef = useRef<HTMLDivElement>(null);
+
+  const errors = state.status === "invalid" ? state.errors : undefined;
+  const banner = BANNER_MESSAGES[state.status];
 
   useEffect(() => {
-    if (state.success) {
-      window.location.href = "/bienvenida";
-    }
-  }, [state.success]);
+    if (!pending) sendingRef.current = false;
+  }, [pending]);
 
-  if (state.success) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-page p-4">
-        <div className="w-full max-w-form bg-white rounded-2xl shadow-lg p-8 text-center">
-          <p className="text-foreground text-lg">Redirigiendo...</p>
-        </div>
-      </div>
-    );
+  // El aviso queda arriba y el botón abajo: se lleva el foco para que se vea.
+  useEffect(() => {
+    bannerRef.current?.focus();
+  }, [state]);
+
+  // Se envía a mano porque <form action> vacía los campos al terminar la action.
+  const handleSubmit = (event: React.SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    // El botón se deshabilita recién en el siguiente render; la ref bloquea ya.
+    if (pending || sendingRef.current) return;
+    sendingRef.current = true;
+    const formData = new FormData(event.currentTarget);
+    startTransition(() => formAction(formData));
+  };
+
+  if (state.status === "success") {
+    return <ConfirmationScreen minutes={state.minutes} />;
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-page p-4">
+    <div className="min-h-screen flex items-center justify-center bg-page">
       <div className="w-full max-w-form shadow-card relative overflow-hidden">
         <div className="absolute inset-0 bg-card bg-cover bg-center blur-sm" />
         <div className="absolute inset-0" />
@@ -75,18 +107,27 @@ export function RegisterForm({
               <h1 className="text-center text-primary font-bold text-title">
                 Conectate gratis en tu plaza
               </h1>
-              <p className="text-center text-primary font-normal text-2xl">
-                Wi-Fi publico para estudiar, trabajar o comunicarte
+              <p className="text-center text-primary font-normal text-2xl leading-[normal]">
+                Wi-Fi público para estudiar, trabajar o comunicarte
               </p>
             </div>
 
-            {state.message && !state.success && (
-              <div className="self-stretch p-3 bg-error/10 border border-error/30 rounded text-error text-sm">
-                {state.message}
+            {banner && (
+              <div
+                ref={bannerRef}
+                role="alert"
+                tabIndex={-1}
+                className="self-stretch p-3 bg-error/10 border border-error/30 rounded text-error text-base"
+              >
+                {banner}
               </div>
             )}
 
-            <form action={formAction} className="self-stretch flex flex-col gap-4">
+            <form
+              action={formAction}
+              onSubmit={handleSubmit}
+              className="self-stretch flex flex-col gap-4"
+            >
               <input type="hidden" name="sitioid" value={sitioid} />
               <input type="hidden" name="apMac" value={apMac} />
               <input type="hidden" name="deviceMac" value={deviceMac} />
@@ -95,7 +136,7 @@ export function RegisterForm({
               <input type="hidden" name="unifiTimestamp" value={unifiTimestamp} />
 
               <div>
-                <label htmlFor="nombre" className="block font-bold text-primary mb-1 text-base">
+                <label htmlFor="nombre" className="block font-bold text-primary mb-1 text-base leading-[normal]">
                   Nombre *
                 </label>
                 <input
@@ -106,15 +147,15 @@ export function RegisterForm({
                   value={nombre}
                   onChange={(e) => setNombre(sanitizeTextoInput(e.target.value))}
                   className="w-full h-12 px-4 text-base text-primary placeholder-primary-400 bg-white border border-primary-400 rounded focus:outline-none focus:ring-1 focus:ring-primary-400"
-                  placeholder="Escribi un nombre de usuario"
+                  placeholder="Ej.: María"
                 />
-                {state.errors?.nombre && (
-                  <p className="mt-1 text-base text-error">{state.errors.nombre[0]}</p>
+                {errors?.nombre && (
+                  <p className="mt-1 text-base text-error">{errors.nombre[0]}</p>
                 )}
               </div>
 
               <div>
-                <label htmlFor="apellido" className="block font-bold text-primary mb-1 text-base">
+                <label htmlFor="apellido" className="block font-bold text-primary mb-1 text-base leading-[normal]">
                   Apellido *
                 </label>
                 <input
@@ -125,22 +166,22 @@ export function RegisterForm({
                   value={apellido}
                   onChange={(e) => setApellido(sanitizeTextoInput(e.target.value))}
                   className="w-full h-12 px-4 text-base text-primary placeholder-primary-400 bg-white border border-primary-400 rounded focus:outline-none focus:ring-1 focus:ring-primary-400"
-                  placeholder="Escribi un nombre de usuario"
+                  placeholder="Ej.: González"
                 />
-                {state.errors?.apellido && (
-                  <p className="mt-1 text-base text-error">{state.errors.apellido[0]}</p>
+                {errors?.apellido && (
+                  <p className="mt-1 text-base text-error">{errors.apellido[0]}</p>
                 )}
               </div>
 
               <DocumentTypeInput
                 label="Documento"
                 documentNumberName="documento"
-                placeholder="Nro de documento"
-                error={state.errors?.documento?.[0]}
+                placeholder="Ej.: 30123456"
+                error={errors?.documento?.[0]}
               />
 
               <div>
-                <label htmlFor="celular" className="block font-bold text-primary mb-1 text-base">
+                <label htmlFor="celular" className="block font-bold text-primary mb-1 text-base leading-[normal]">
                   Celular *
                 </label>
                 <input
@@ -154,78 +195,63 @@ export function RegisterForm({
                   pattern="[0-9]*"
                   maxLength={10}
                   className="w-full h-12 px-4 text-base text-primary placeholder-primary-400 bg-white border border-primary-400 rounded focus:outline-none focus:ring-1 focus:ring-primary-400"
-                  placeholder="Escribi un nombre de usuario"
+                  placeholder="Ej.: 1123456789"
                 />
-                {state.errors?.celular && (
-                  <p className="mt-1 text-base text-error">{state.errors.celular[0]}</p>
+                {errors?.celular && (
+                  <p className="mt-1 text-base text-error">{errors.celular[0]}</p>
                 )}
               </div>
 
               <div>
-                <label htmlFor="email" className="block font-bold text-primary mb-1 text-base">
-                  Correo electronico (Opcional)
+                <label htmlFor="email" className="block font-bold text-primary mb-1 text-base leading-[normal]">
+                  Correo electrónico (Opcional)
                 </label>
                 <input
                   type="email"
                   id="email"
                   name="email"
                   className="w-full h-12 px-4 text-base text-primary placeholder-primary-400 bg-white border border-primary-400 rounded focus:outline-none focus:ring-1 focus:ring-primary-400"
-                  placeholder="Escribi un nombre de usuario"
+                  placeholder="Ej.: nombre@ejemplo.com"
                 />
-                {state.errors?.email && (
-                  <p className="mt-1 text-base text-error">{state.errors.email[0]}</p>
+                {errors?.email && (
+                  <p className="mt-1 text-base text-error">{errors.email[0]}</p>
                 )}
               </div>
 
-              <div className="flex items-start gap-2">
+              <div className="flex items-start gap-2 py-2">
                 <input
                   type="checkbox"
                   id="terms"
                   name="terms"
                   value="true"
-                  className="mt-1 h-4 w-4 rounded border-primary-400 text-primary focus:ring-primary"
+                  className="size-6 shrink-0 appearance-none bg-[url(/images/icon-checkbox.svg)] bg-contain accent-primary checked:appearance-auto checked:bg-none focus-visible:outline-2 focus-visible:outline-primary"
                 />
-                <label htmlFor="terms" className="text-sm text-foreground">
-                  Acepto los{" "}
-                  <a
-                    href={`/terminos-y-condiciones?from=/guest/s/${sitioid}`}
-                    className="text-primary underline hover:text-primary-hover"
-                  >
-                    terminos y condiciones
-                  </a>{" "}
-                  de uso del servicio
-                </label>
+                <div className="text-base leading-[normal] text-foreground">
+                  <label htmlFor="terms">Acepto los</label>{" "}
+                  <TermsModal label="términos y condiciones" />{" "}
+                  <label htmlFor="terms">de uso del servicio *</label>
+                </div>
               </div>
-              {state.errors?.terms && (
-                <p className="text-base text-error">{state.errors.terms[0]}</p>
+              {errors?.terms && (
+                <p className="text-base text-error">{errors.terms[0]}</p>
               )}
 
               <button
                 type="submit"
                 disabled={pending}
+                aria-busy={pending}
                 className="w-full h-12 px-4 bg-primary text-white font-bold text-lg rounded hover:bg-primary-hover focus:outline-none focus:ring-1 focus:ring-primary focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center"
               >
-                {pending ? "Conectando..." : "Conectarse"}
+                {pending ? "Conectando…" : "Conectarse"}
               </button>
 
               <div className="flex items-start gap-4 p-4 bg-info-bg border border-info rounded-lg">
-                <svg
-                  width="24"
-                  height="24"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  className="shrink-0 mt-0.5"
-                >
-                  <path
-                    d="M12 2C6.48 2 2 6.48 2 12C2 17.52 6.48 22 12 22C17.52 22 22 17.52 22 12C22 6.48 17.52 2 12 2ZM13 17H11V11H13V17ZM13 9H11V7H13V9Z"
-                    fill="#0058CC"
-                  />
-                </svg>
+                <Image src={iconInfo} alt="" width={24} height={24} className="shrink-0" />
                 <div className="flex flex-col gap-2">
-                  <p className="text-info font-bold text-xl">
+                  <p className="text-info font-bold text-xl leading-[normal]">
                     Whatsapp de la Comunidad
                   </p>
-                  <p className="text-info font-normal text-lg">
+                  <p className="text-info font-normal text-lg leading-[normal]">
                     Ante cualquier consulta o solicitud escribinos al{" "}
                     <a
                       href="https://wa.me/5491121937726"
@@ -251,12 +277,12 @@ export function RegisterForm({
 function DocumentTypeInput({
   label,
   documentNumberName,
-  placeholder = "Nro de documento",
+  placeholder,
   error,
 }: {
   label: string;
   documentNumberName: string;
-  placeholder?: string;
+  placeholder: string;
   error?: string;
 }) {
   const [docNumber, setDocNumber] = useState("");
@@ -275,38 +301,30 @@ function DocumentTypeInput({
 
   return (
     <div>
-      <label className="block font-bold text-primary mb-1 text-base">
+      <label
+        htmlFor={documentNumberName}
+        className="block font-bold text-primary mb-1 text-base leading-[normal]"
+      >
         {label} *
       </label>
 
       <input type="hidden" name="tipoDocumento" value="dni" />
 
-      <div ref={dropdownRef} className="relative flex border border-primary-400 rounded">
-        <div className="relative">
+      <div ref={dropdownRef} className="relative flex h-12 border border-primary-400 rounded">
+        <div className="relative h-full">
           <button
             type="button"
             onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-            className="flex items-center justify-between px-4 py-3 bg-primary text-white min-w-32 h-12 hover:bg-primary-600 focus:outline-none focus:ring-1 focus:ring-primary-400 rounded-l"
+            className="flex items-center justify-between gap-2 px-4 w-[129px] h-full bg-primary text-white hover:bg-primary-600 focus:outline-none focus:ring-1 focus:ring-primary-400 rounded-l"
           >
-            <span className="text-sm font-medium">DNI</span>
-            <div
-              className={`w-4 h-4 flex items-center justify-center transition-transform duration-200 ${isDropdownOpen ? "rotate-180" : ""}`}
-            >
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 12 12"
-                fill="none"
-              >
-                <path
-                  d="M3 4.5L6 7.5L9 4.5"
-                  stroke="white"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
+            <span className="text-base font-normal">DNI</span>
+            <Image
+              src={iconChevron}
+              alt=""
+              width={24}
+              height={24}
+              className={`transition-transform duration-200 ${isDropdownOpen ? "-rotate-90" : "rotate-90"}`}
+            />
           </button>
 
           {isDropdownOpen && (
@@ -334,7 +352,7 @@ function DocumentTypeInput({
             pattern="[0-9]*"
             maxLength={DOCUMENT_MAX_LENGTH}
             placeholder={placeholder}
-            className="w-full px-4 py-3 h-12 text-base text-primary placeholder-primary-400 bg-white rounded-r focus:outline-none focus:ring-1 focus:ring-primary-400"
+            className="w-full px-4 h-full text-base text-primary placeholder-primary-400 bg-white rounded-r focus:outline-none focus:ring-1 focus:ring-primary-400"
           />
         </div>
       </div>
