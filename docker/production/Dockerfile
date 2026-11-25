@@ -22,34 +22,21 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-ARG DATABASE_URL
-ARG UNIFI_API_URL
-ARG UNIFI_AUTH_DURATION
-ARG NODE_ENV=production
-
-ENV DATABASE_URL=$DATABASE_URL
-ENV UNIFI_API_URL=$UNIFI_API_URL
-ENV UNIFI_AUTH_DURATION=$UNIFI_AUTH_DURATION
-ENV NODE_ENV=$NODE_ENV
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_OPTIONS="--max-old-space-size=4096 --use-system-ca"
 
-RUN npx prisma generate && pnpm run build
+# Las variables de ejecución llegan en .env.production (ver ci/write-env.sh), no como
+# build-args. Las pruebas van antes del build: si fallan, no hay imagen.
+RUN npx prisma generate && NODE_ENV=test pnpm test && NODE_ENV=production pnpm run build
 
 FROM base AS runner
 WORKDIR /app
 
-ARG DATABASE_URL
-ARG UNIFI_API_URL
-ARG UNIFI_AUTH_DURATION
-
+# No declarar acá DATABASE_URL ni UNIFI_*: un ENV vacío taparía el valor de .env.production.
 ENV NODE_OPTIONS="--use-system-ca"
 ENV NODE_ENV=production \
     PORT=3000 \
-    HOSTNAME="0.0.0.0" \
-    DATABASE_URL=$DATABASE_URL \
-    UNIFI_API_URL=$UNIFI_API_URL \
-    UNIFI_AUTH_DURATION=$UNIFI_AUTH_DURATION
+    HOSTNAME="0.0.0.0"
 
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs

@@ -1,0 +1,6 @@
+# Credenciales y archivos locales: no deben entrar en las imágenes.
+.env*.local
+.env*.bak
+.git
+node_modules
+.next
