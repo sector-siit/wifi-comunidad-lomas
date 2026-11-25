@@ -244,7 +244,7 @@ Se usa **Prisma ORM** sobre MariaDB. La tabla se llama `WifiComunidad-Registro`:
 El modelo se define en `prisma/schema.prisma`. La tabla se crea via migración:
 
 ```bash
-npx prisma migrate deploy
+pnpm exec prisma migrate deploy
 ```
 
 ---
@@ -293,19 +293,26 @@ Campos:
 
 ## Setup
 
+Requisitos: **Node.js 26** (LTS) y **pnpm 12.23.0** (la versión fijada en `packageManager`). Node 26 ya no incluye corepack:
+
+```bash
+npm install -g pnpm@12.23.0
+```
+
 ```bash
 # 1. Instalar dependencias
-npm install
+pnpm install
 
 # 2. Configurar .env con tu connection string
 cp .env.example .env
 # Editar DATABASE_URL, UNIFI_API_URL
 
 # 3. Crear la tabla en la DB
-npx prisma migrate deploy
+pnpm exec prisma generate
+pnpm exec prisma migrate deploy
 
 # 4. Iniciar servidor de desarrollo
-npm run dev
+pnpm run dev
 ```
 
 ### Para desarrollo con mock API
@@ -316,7 +323,7 @@ ENABLE_UNIFI_MOCK="true"
 UNIFI_API_URL="http://localhost:3000/api/unifi-auth"
 
 # Iniciar servidor
-npm run dev
+pnpm run dev
 ```
 
 ---
@@ -325,15 +332,15 @@ npm run dev
 
 | Comando | Descripción |
 |---------|------------|
-| `npm run dev` | Servidor de desarrollo |
-| `npm run build` | Build de producción |
-| `npm run start` | Servidor de producción |
-| `npm run lint` | ESLint |
-| `npm test` | Tests (Vitest) |
-| `npm run db:push` | Push del schema a DB (sin migración) |
-| `npm run db:migrate` | Crear migración Prisma |
-| `npm run db:generate` | Regenerar Prisma Client |
-| `npm run db:studio` | Abrir Prisma Studio |
+| `pnpm run dev` | Servidor de desarrollo |
+| `pnpm run build` | Build de producción |
+| `pnpm run start` | Servidor de producción |
+| `pnpm run lint` | ESLint |
+| `pnpm test` | Tests (Vitest) |
+| `pnpm run db:push` | Push del schema a DB (sin migración) |
+| `pnpm run db:migrate` | Crear migración Prisma |
+| `pnpm run db:generate` | Regenerar Prisma Client |
+| `pnpm run db:studio` | Abrir Prisma Studio |
 
 ---
 
@@ -370,6 +377,7 @@ prisma/
 
 ## Tecnologías
 
+- **Node.js 26** + **pnpm 12**
 - **Next.js 16** (App Router, Server Actions)
 - **React 19** (useActionState)
 - **TypeScript**

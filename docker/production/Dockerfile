@@ -2,18 +2,19 @@
 # Production Environment Dockerfile
 # -----------------------------------------------------------------------------
 
-FROM node:24-alpine AS base
+FROM node:26-alpine AS base
 
 RUN apk add --no-cache ca-certificates
 COPY certs/ /usr/local/share/ca-certificates/
 RUN update-ca-certificates
 
-RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
+# Node 25+ ya no incluye corepack. Mantener la versión igual a "packageManager" de package.json.
+RUN npm install -g pnpm@12.23.0
 
 WORKDIR /app
 
 FROM base AS deps
-COPY package.json pnpm-lock.yaml* .npmrc* ./
+COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml .npmrc* ./
 RUN pnpm install --frozen-lockfile --prod=false --ignore-scripts=false
 
 FROM base AS builder
