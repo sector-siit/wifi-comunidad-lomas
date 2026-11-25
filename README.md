@@ -18,9 +18,8 @@ Usuario → [WiFi] → Controller UniFi → Redirect → /guest/s/{sitioid}?para
                                                         ├── Guarda en MariaDB (Prisma)
                                                         └── POST a UniFi API (autorizar MAC)
                                                                  ↓
-                                                       /bienvenida?url=...
-                                                                 ↓
-                                               Redirect a URL original (5s)
+                                                       /bienvenida
+                                               (confirmación, sin redirección)
 ```
 
 ---
@@ -45,6 +44,8 @@ GET /guest/s/{sitioid}?ap={apMac}&id={deviceMac}&t={timestamp}&url={redirectUrl}
 | `ssid` | Query | Nombre de la red WiFi | `Comunidad+WiFi` |
 
 Estos parámetros se inyectan como campos ocultos en el formulario y se envían junto con los datos del usuario en el Server Action.
+
+La `url` original solo se conserva en la base de datos (columna `redirectUrl`): el portal no redirige al usuario hacia ella ni la pasa a la pantalla de confirmación.
 
 ---
 
@@ -135,11 +136,14 @@ curl -X POST http://172.16.0.74:88 \
 
 ## Mock API para desarrollo local
 
-El proyecto incluye una API mock en `POST /api/unifi-auth` que simula el controller UniFi. Se activa configurando:
+El proyecto incluye una API mock en `POST /api/unifi-auth` que simula el controller UniFi. Está **deshabilitada por defecto** (responde `404`) en todos los ambientes. Para usarla en desarrollo local hay que habilitarla y apuntar el portal a ella:
 
 ```
+ENABLE_UNIFI_MOCK="true"
 UNIFI_API_URL="http://localhost:3000/api/unifi-auth"
 ```
+
+> El mock autoriza cualquier dispositivo y no requiere autenticación. No definir `ENABLE_UNIFI_MOCK` en HML ni en Producción. La condición no depende de `NODE_ENV`: solo el valor exacto `"true"` lo habilita y se lee en cada request.
 
 Soporta los mismos endpoints que la API real:
 
@@ -196,6 +200,7 @@ Si se omite `sitioid` o `macid` en el payload `auth`, responde con error:
 | `DATABASE_URL` | Sí | - | Connection string de MariaDB/MySQL |
 | `UNIFI_API_URL` | Sí | `http://172.16.0.74:88` | URL del controller UniFi o mock local |
 | `UNIFI_AUTH_DURATION` | No | `60` | Duración de sesión WiFi en minutos |
+| `ENABLE_UNIFI_MOCK` | No | - (deshabilitado) | Con `"true"` habilita el mock `/api/unifi-auth`. Solo desarrollo local |
 
 ### Archivos .env
 
@@ -250,9 +255,9 @@ npx prisma migrate deploy
 |------|------|-------------|
 | `/` | Static (redirect) | Redirige a `/guest/s/demo` |
 | `/guest/s/[sitioid]` | Server Component + Client Form | Formulario de registro |
-| `/bienvenida` | Server Component | Pantalla de éxito con auto-redirect |
+| `/bienvenida` | Server Component | Pantalla de éxito (sin redirección) |
 | `/terminos-y-condiciones` | Static | Términos y condiciones del servicio |
-| `/api/unifi-auth` | POST (mock) | Mock de la API de autorización UniFi |
+| `/api/unifi-auth` | POST (mock) | Mock de la API de autorización UniFi (404 salvo `ENABLE_UNIFI_MOCK="true"`) |
 
 ---
 
@@ -306,7 +311,8 @@ npm run dev
 ### Para desarrollo con mock API
 
 ```bash
-# En .env, apuntar el mock:
+# En .env, habilitar el mock y apuntar a él:
+ENABLE_UNIFI_MOCK="true"
 UNIFI_API_URL="http://localhost:3000/api/unifi-auth"
 
 # Iniciar servidor
@@ -323,6 +329,7 @@ npm run dev
 | `npm run build` | Build de producción |
 | `npm run start` | Servidor de producción |
 | `npm run lint` | ESLint |
+| `npm test` | Tests (Vitest) |
 | `npm run db:push` | Push del schema a DB (sin migración) |
 | `npm run db:migrate` | Crear migración Prisma |
 | `npm run db:generate` | Regenerar Prisma Client |
@@ -347,6 +354,7 @@ src/
 ├── actions/
 │   └── register.ts                   # Server Action: validar + guardar + autorizar
 └── lib/
+    ├── safe-return-path.ts           # Validación del enlace "Atras" de T&C
     ├── db.ts                         # Prisma Client singleton
     ├── unifi.ts                      # Funciones authorizeDevice() y checkUnifiStatus()
     └── validations.ts                # Schemas Zod + tipos

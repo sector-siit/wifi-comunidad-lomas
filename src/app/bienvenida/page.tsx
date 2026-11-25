@@ -9,22 +9,7 @@ export const metadata: Metadata = {
   description: "Te conectaste exitosamente a la red WiFi comunitaria",
 };
 
-export default function BienvenidaPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ url?: string }>;
-}) {
-  return <BienvenidaContent searchParams={searchParams} />;
-}
-
-async function BienvenidaContent({
-  searchParams,
-}: {
-  searchParams: Promise<{ url?: string }>;
-}) {
-  const { url } = await searchParams;
-  const redirectUrl = url ?? "/";
-
+export default function BienvenidaPage() {
   return (
     <div className="min-h-screen flex flex-col bg-white">
       <Header />
@@ -66,26 +51,9 @@ async function BienvenidaContent({
         <p className="text-center text-primary font-normal text-2xl max-w-lg">
           Podes cerrar esta ventana
         </p>
-
-        <a
-          href={redirectUrl}
-          className="inline-block w-full max-w-full h-12 px-4 bg-primary text-white font-bold text-lg rounded hover:bg-primary-hover focus:outline-none focus:ring-1 focus:ring-primary focus:ring-offset-2 transition-colors flex items-center justify-center"
-        >
-          Continuar navegando
-        </a>
-
-        <p className="text-sm text-foreground">
-          Seras redirigido automaticamente en 5 segundos...
-        </p>
       </main>
 
       <Footer />
-
-      <script
-        dangerouslySetInnerHTML={{
-          __html: `setTimeout(function(){ window.location.href = ${JSON.stringify(redirectUrl)}; }, 5000);`,
-        }}
-      />
     </div>
   );
 }

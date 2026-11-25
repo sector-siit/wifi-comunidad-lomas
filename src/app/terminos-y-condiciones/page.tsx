@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
+import { safeReturnPath } from "@/lib/safe-return-path";
 
 export const metadata: Metadata = {
   title: "Terminos y Condiciones - WiFi Comunidad",
@@ -12,7 +13,7 @@ export const metadata: Metadata = {
 export default async function TerminosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ from?: string }>;
+  searchParams: Promise<{ from?: string | string[] }>;
 }) {
   const { from } = await searchParams;
   return (
@@ -22,7 +23,7 @@ export default async function TerminosPage({
       <main className="flex-1 px-6 pt-6 pb-10 max-w-form mx-auto w-full">
         <div className="flex flex-col gap-section">
           <Link
-            href={from || "/"}
+            href={safeReturnPath(from)}
             className="inline-flex items-center gap-2 text-primary font-bold text-lg hover:text-primary-hover transition-colors"
           >
             <svg

@@ -78,7 +78,6 @@ export async function registerUser(
       return {
         success: true,
         message: "Conexión autorizada exitosamente",
-        redirectUrl: data.redirectUrl || "/",
       };
     } else {
       return {

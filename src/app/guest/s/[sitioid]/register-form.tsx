@@ -40,13 +40,12 @@ export function RegisterForm({
   const [celular, setCelular] = useState("");
 
   useEffect(() => {
-    if (state.success && state.redirectUrl) {
-      const welcomeUrl = `/bienvenida?url=${encodeURIComponent(state.redirectUrl)}`;
-      window.location.href = welcomeUrl;
+    if (state.success) {
+      window.location.href = "/bienvenida";
     }
-  }, [state.success, state.redirectUrl]);
+  }, [state.success]);
 
-  if (state.success && state.redirectUrl) {
+  if (state.success) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-page p-4">
         <div className="w-full max-w-form bg-white rounded-2xl shadow-lg p-8 text-center">

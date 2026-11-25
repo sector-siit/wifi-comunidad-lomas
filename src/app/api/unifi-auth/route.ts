@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 
 export async function POST(request: Request) {
+  // Mock sin autenticación: solo se habilita con opt-in explícito. No se usa NODE_ENV
+  // porque vale "production" en las imágenes Docker de todos los ambientes.
+  if (process.env.ENABLE_UNIFI_MOCK !== "true") {
+    return new NextResponse(null, { status: 404 });
+  }
+
   const body = await request.json();
 
   if ("status" in body) {
